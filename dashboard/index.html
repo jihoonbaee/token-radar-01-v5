@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="color-scheme" content="dark">
+    <title>Signal Ledger v5 — two orderings, one audit</title>
+    <link rel="stylesheet" href="ledger.css">
+    <script src="../data.js" defer></script>
+    <script src="evidence.js" defer></script>
+    <script src="engine.js" defer></script>
+    <script src="ledger.js" defer></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#ranking">Skip to the ranking</a>
+    <div class="page">
+      <header class="masthead">
+        <a class="brand" href="#" aria-label="Signal Ledger home"><span class="brand-icon" aria-hidden="true">◈</span><span>SIGNAL<span class="brand-light">LEDGER</span><small>TOKEN RESEARCH / V5</small></span></a>
+        <div class="mast-meta"><span class="offline-dot"></span> SEALED SNAPSHOT <b id="snapshot-date">Loading</b><span class="meta-divider"></span><button id="audit-button" class="quiet">Read the method ↗</button></div>
+      </header>
+      <section class="intro">
+        <div><p class="eyebrow"><span class="short-rule"></span> DISJOINT SPLIT. ONE AUDIT READ.</p><h1>Two orderings<span>.</span></h1><p class="intro-copy">Conditional value first, peer-weighted priority second. Term selection and both fits never saw the audit rows.</p></div>
+        <div class="intro-note"><span class="small-caps">THE BOARD / V5</span><p>Default <span>V</span> · alternative <span>V × p</span></p><small>p is a peer-prevalence weight for an index, not a launch probability.</small></div>
+      </section>
+      <section id="orderings" class="dual-order" aria-label="Two orderings side by side"></section>
+      <section class="kpis" id="kpis" aria-label="Snapshot coverage"></section>
+      <section id="integrity" class="integrity-strip" aria-label="Live browser integrity checks"></section>
+      <p id="determinism" class="determinism-note"></p>
+      <nav class="lanes" aria-label="Protocol universe" id="lanes"></nav>
+      <div class="workbench">
+        <section id="ranking" class="board" aria-label="Protocol ranking">
+          <div class="filters">
+            <label class="search-field"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Find a protocol or chain…" aria-label="Search protocols"></label>
+            <label class="sr-only" for="category">Category</label><select id="category"><option value="">All categories</option></select>
+            <label class="sr-only" for="chain">Chain</label><select id="chain"><option value="">All chains</option></select>
+            <label class="sr-only" for="verdict">Verdict</label><select id="verdict"><option value="">All verdicts</option><option>FARM</option><option>WATCH</option></select>
+            <button id="clear" class="quiet" title="Reset filters">Reset</button>
+          </div>
+          <div class="board-caption"><span id="result-count" aria-live="polite"></span><div><button class="order-toggle" id="order-v" aria-pressed="true">V · conditional</button><button class="order-toggle" id="order-p" aria-pressed="false">V × p · priority</button><button class="quiet" id="export">↓ CSV</button></div></div>
+          <div class="table-window" tabindex="0" aria-label="Scrollable ranking"><table id="table"><caption class="sr-only">Snapshot protocols. Open a ranked protocol for its model, farm worksheet and Shapley attribution.</caption><thead id="columns"></thead><tbody id="body"></tbody></table><div id="empty" hidden><span>∅</span><h2>No matching protocols</h2><p>Try another chain, category, or search term.</p><button id="empty-clear">Clear filters</button></div></div>
+          <div class="table-foot"><span class="legend-dot"></span><span>Watchlist protocol</span><span class="foot-right">Select a row for the reasoning, worksheet & attribution <span aria-hidden="true">↗</span></span></div>
+          <p class="table-note">Default order is conditional value V (dollar conversion of the TVL fit); the alternative V × p weights it by peer prevalence, not launch probability. One positive TVL coefficient makes the V order equal the TVL order — the content is the conversion. Δ rank is the V → V × p movement; spans are five cohort-deletion refits. FARM needs a documented route and positive economics in every grid cell.</p>
+        </section>
+        <aside class="model-panel" id="model-panel" aria-label="Value model, odds, calibration and farm evidence"></aside>
+      </div>
+      <footer class="page-footer"><span>01 / OBSERVE &nbsp; 02 / WEIGH &nbsp; 03 / PLAN</span><span id="provenance"></span><a href="../board.json" download>Download official board ↓</a></footer>
+    </div>
+    <dialog id="protocol-dialog" aria-labelledby="detail-title"></dialog>
+    <dialog id="audit-dialog" aria-labelledby="audit-title"></dialog>
+    <div id="toast" role="status" aria-live="polite"></div>
+    <noscript>This offline dashboard requires JavaScript. The complete ranked data and farm worksheets are in ../board.json.</noscript>
+  </body>
+</html>
