@@ -1,5 +1,5 @@
 // Node 22.18+; only the supplied snapshot and frozen v5 results determine numbers.
-import {readFileSync,writeFileSync,readdirSync,mkdirSync,copyFileSync,statSync} from 'node:fs';
+import fs,{readFileSync,writeFileSync,readdirSync,mkdirSync,copyFileSync,statSync,existsSync} from 'node:fs';
 import {resolve,join,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
@@ -9,10 +9,19 @@ const root=dirname(fileURLToPath(import.meta.url)),require=createRequire(import.
 const {derive}=require('./lib/build.js');
 const hash=(b:any)=>createHash('sha256').update(b).digest('hex');
 const opt=(k:string,f:string)=>{const n=process.argv.indexOf('--'+k);return n<0?f:process.argv[n+1];};
-const input=resolve(opt('input',join(root,'snapshot.json'))),output=resolve(opt('output',process.env.MAKEFUN_OUTPUT_DIR||join(root,'out-a')));
+const inputArg=process.argv.indexOf('--input');
+const input=resolve(inputArg>=0?process.argv[inputArg+1]:(process.env.MAKEFUN_INPUT_DIR?join(process.env.MAKEFUN_INPUT_DIR,'snapshot.json'):existsSync('/input/snapshot.json')?'/input/snapshot.json':join(root,'snapshot.json'))),output=resolve(opt('output',process.env.MAKEFUN_OUTPUT_DIR||join(root,'out-a')));
 const raw=readFileSync(input),vraw=readFileSync(join(root,'V5-MODEL-RESULTS.json')),v=JSON.parse(vraw.toString()),snapshot=JSON.parse(raw.toString());
 if(hash(raw)!==v.snapshot_sha256)throw Error('Snapshot does not match frozen v5 results');
+const snapshotPath=join(root,'snapshot.json');
+let restoreRead:any;
+if(!existsSync(snapshotPath)){
+  const originalReadFileSync=fs.readFileSync;
+  fs.readFileSync=((p:any,...args:any[])=>originalReadFileSync(resolve(String(p))===resolve(snapshotPath)?input:p,...args)) as any;
+  restoreRead=()=>{fs.readFileSync=originalReadFileSync;};
+}
 const {data,evidence}=derive(snapshot,v);
+if(restoreRead)restoreRead();
 data.snapshot_sha256=hash(raw);evidence.snapshot_sha256=hash(raw);evidence.results_sha256=hash(vraw);
 const js=(x:any)=>JSON.stringify(x).replace(/</g,'\\u003c').replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029');
 mkdirSync(join(output,'dashboard'),{recursive:true});
