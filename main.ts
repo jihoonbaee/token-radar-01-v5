@@ -31,11 +31,12 @@ for(const name of readdirSync(join(root,'dashboard')).sort()){
 }
 writeFileSync(join(output,'dashboard','evidence.js'),'window.LEDGER_EVIDENCE='+js(evidence)+';\n');
 writeFileSync(join(output,'data.js'),'window.SIGNAL_LEDGER='+js(data)+';\n');
+const boardRows=data.rows.map((r:any)=>({...r,implied_value_usd:Math.max(1,Math.round(r.implied_value_usd))}));
 writeFileSync(join(output,'board.json'),JSON.stringify({project:'Signal Ledger v5',as_of:data.as_of,snapshot_sha256:data.snapshot_sha256,
-  value_definition:'Full-precision conditional geometric-scale cap × raw logistic snapshot peer prevalence; conditional scenario index, not a forward launch probability or reward promise',rows:data.rows,excluded:data.excluded,recorded:data.recorded})+'\n');
+  value_definition:'Full-precision conditional geometric-scale cap × raw logistic snapshot peer prevalence; conditional scenario index, not a forward launch probability or reward promise',rows:boardRows,excluded:data.excluded,recorded:data.recorded})+'\n');
 const keys=['rank','name','slug','category','tvl_usd','change_7d','age_days','odds','conditional_value_usd','implied_value_usd','tier'];
 const quote=(v:any)=>'"'+String(v??'').replace(/"/g,'""')+'"';
-writeFileSync(join(output,'board.csv'),keys.join(',')+'\n'+data.rows.map((r:any)=>keys.map(k=>quote(r[k])).join(',')).join('\n')+'\n');
+writeFileSync(join(output,'board.csv'),keys.join(',')+'\n'+boardRows.map((r:any)=>keys.map(k=>quote(r[k])).join(',')).join('\n')+'\n');
 const files=readdirSync(join(output,'dashboard')).sort().map(name=>({name,bytes:statSync(join(output,'dashboard',name)).size}));
 const bytes=files.reduce((n,f)=>n+f.bytes,0);
 if(bytes>65536)throw Error('Counted dashboard source exceeds 65,536 bytes: '+bytes);
