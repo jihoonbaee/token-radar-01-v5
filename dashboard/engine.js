@@ -1,125 +1,86 @@
-/* v5 shared arithmetic for the builder and the offline browser. No refitting. */
-(function(host){
-  'use strict';
-  const F=['ln_tvl','age_years','ln1p_chains','growth'],D=[...F,'category'];
-  const sum=xs=>xs.reduce((a,b)=>a+b,0);
-  const sig=x=>x>=0?1/(1+Math.exp(-x)):Math.exp(x)/(1+Math.exp(x));
-  const recorded=r=>!!String(r.symbol||'').trim()||!!String(r.gecko_id||'').trim()||r.mcap_usd>0;
-  function ageAt(r,date){
-    if(!r.listed_at)return null;
-    const d=(Date.parse(date+'T00:00:00Z')-Date.parse(r.listed_at+'T00:00:00Z'))/864e5;
-    return Number.isFinite(d)&&d>=0?Math.floor(d):null;
-  }
-  function inputs(r,e){
-    const o=e.odds.impute;
-    return {ln_tvl:r.tvl_usd>0?Math.log(r.tvl_usd):e.value.impute,
-      age_years:r.age_days==null?o.age_years:r.age_days/365.25,
-      ln1p_chains:r.chains&&r.chains.length?Math.log(1+new Set(r.chains).size):o.ln1p_chains,
-      growth:r.change_7d==null?o.growth:Math.asinh(r.change_7d/100)};
-  }
-  function score(r,e){
-    const x=inputs(r,e),c=e.odds.coef;
-    const logV=e.value.intercept+e.value.coef.ln_tvl*x.ln_tvl;
-    const eta=e.odds.intercept+sum(F.map(k=>c[k]*x[k]))+(c['category:'+r.category]||0);
-    const V=Math.exp(logV),p=sig(eta);
-    return {V,p,implied:V*p,logV,eta,x};
-  }
-  const GAS={Ethereum:6.5,Solana:.02,Base:.08,Arbitrum:.15,Polygon:.05,Optimism:.12,BNB:.1,BSC:.1,Avalanche:.05,
-    'Hyperliquid L1':.02,Sonic:.03,Monad:.02,Ink:.03,Berachain:.05,Katana:.03,Unichain:.03,Plasma:.03,Arc:.03,
-    Corn:.05,BOB:.05,Scroll:.1,'Robinhood Chain':.05,Linea:.1,Blast:.05,Mantle:.03,Sui:.02,Aptos:.02,Tron:.5,
-    Bitcoin:2,Starknet:.05,Sei:.03,Celestia:.03,TON:.05,Near:.02,Aurora:.02,Moonbeam:.05,
-    Astar:.05,Kava:.05,Canto:.05,Evmos:.05,Osmosis:.02,Injective:.05,dYdX:.05,Mode:.05,Manta:.05,Cronos:.05};
-  const WS={'vault review':[3,18,90,240],'supply-only':[4,25,90,180],'capped interaction':[5,35,60,210],
-    'lock review':[2,12,120,150],'network use':[2,20,30,90],'access review':[1,0,30,60]};
-  const gasOf=chain=>GAS[chain]??.1;
-  const oppOf=(e,days=e.assumptions.holding_days)=>e.assumptions.deployed_capital_usd*e.assumptions.t_bill_annual_rate*days/e.assumptions.day_count_basis;
-  function farm(r,e,pct,comp,dep){
-    const a=e.a||e.assumptions,opp=dep*a.t_bill_annual_rate*a.holding_days/a.day_count_basis;
-    if(!(r.implied_value_usd>0))return {gross:0,net:0,net_hour:0,hurdle:0,share:0,isFarm:false,opportunity:0};
-    const share=dep/(dep+r.tvl_usd*comp),gross=r.implied_value_usd*pct*share,net=gross-a.sunk_cost_usd-opp;
-    return {gross,net,net_hour:net/a.active_hours,hurdle:opp/a.active_hours,share,isFarm:net>opp,opportunity:opp};
-  }
-  const cells=(r,e)=>e.assumptions.pool_pct_grid.flatMap(p=>e.assumptions.comp_pct_grid.map(c=>farm(r,e,p,c,e.assumptions.deployed_capital_usd).isFarm));
-  function worksheet(r,e){
-    if(!(r.implied_value_usd>0))return null;
-    const a=e.assumptions,route=r.route||'access review',w=WS[route]||WS['access review'];
-    const [tx,bps,days,mins]=w,dep=a.deployed_capital_usd,chains=r.chains||[],gas=sum(chains.map(gasOf));
-    const cash=a.sunk_cost_usd+gas+dep*bps/1e4,carry=dep*a.t_bill_annual_rate*days/a.day_count_basis,labor=mins/60*12;
-    const total=cash+carry+labor,share=dep/(dep+r.tvl_usd*a.comp_pct);
-    const gross=r.implied_value_usd*a.pool_pct*share,net=gross-total;
-    const documented=!!r.route_documented;
-    const status=r.verdict==='FARM'?'Test if eligible':documented?'Observe':'Verify access';
-    return {route,tx,bps,days,mins,chains,gas,cash,carry,labor,total,gross,net,net_hour:net/(mins/60),
-      share,status,elig:1,grid:`${r.grid_wins}/${r.grid_cells} cells`};
-  }
-  const tier=r=>r.watch_only?'WATCH':r.verdict==='FARM'?(r.grid_wins===r.grid_cells?'FARM · robust':'FARM'):'WATCH';
-  const band=(r,e)=>[r.conditional_value_usd/e.calibration.band_factor,r.conditional_value_usd*e.calibration.band_factor];
-  const grid=(r,e)=>e.assumptions.pool_pct_grid.map(p=>e.assumptions.comp_pct_grid.map(c=>{
-    const f=farm(r,e,p,c,e.assumptions.deployed_capital_usd);
-    return {pool:p,comp:c,net:f.net,isFarm:f.isFarm,net_hour:f.net_hour};
-  }));
-  function plan(r,e){
-    const w=worksheet(r,e),a=e.assumptions,chain=(r.chains&&r.chains[0])||'a documented chain';
-    if(!w)return ['Token identifier recorded: no candidate value or farm action is assigned.',
-      'Keep read-only until a documented participation route exists. Cost: $0.','Review again only when access evidence changes. Cost: $0.'];
-    const money=n=>'$'+Math.abs(n).toLocaleString('en-US',{maximumFractionDigits:2});
-    const stop=' STOP if it fails.';
-    return [
-      `Open ${r.name}'s documents: dated terms, eligibility, asset, lockup and exit on ${chain}. Time ${w.mins} min.${stop}`,
-      `Confirm the ${w.route} route applies to your address; treat it as a template until seen in writing. Cash ${money(w.cash)}.${stop}`,
-      `Simulate ${money(a.deployed_capital_usd)} against the documented minimum and the ${w.days}-day window before any transfer. Time 20 min.${stop}`,
-      `Size the smallest ticket that still qualifies; never exceed the ${money(a.max_pilot_capital_usd)} pilot cap. At risk ${money(a.deployed_capital_usd)}.`,
-      `Run the ${w.tx} expected transactions on ${chain}; keep fees inside ${w.bps} bps. Gas ${money(w.gas)}. Time ${w.mins} min.${stop}`,
-      `Mid-hold check on day ${Math.round(w.days/2)}: reward accrual, queue depth, withdrawal status. Carry ${money(w.carry)}. Time 15 min.${stop}`,
-      `Exit test with a token amount before the full withdrawal; confirm it settles. Time 15 min.${stop}`,
-      `Close the log with actual cost ${money(w.total)} against gross ${money(w.gross)} and net ${money(w.net)}; if a token is announced, record eligibility before claiming.`];
-  }
-  function decomposition(r,e){
-    const x=inputs(r,e),c=e.odds.coef,o=e.odds.impute;
-    const deltas=D.map(k=>k==='category'?(c['category:'+r.category]||0):c[k]*(x[k]-o[k]));
-    const contributions=D.map(()=>0);
-    function walk(order,left){
-      if(left.length){left.forEach(k=>walk([...order,k],left.filter(v=>v!==k)));return;}
-      let eta=e.odds.intercept+sum(D.map((k,i)=>k==='category'?0:c[k]*o[k]));
-      for(const k of order){const next=eta+deltas[k];contributions[k]+=(Math.log(sig(next))-Math.log(sig(eta)))/120;eta=next;}
-    }
-    walk([],D.map((_,i)=>i));
-    const valueLog=e.value.coef.ln_tvl*(x.ln_tvl-e.value.impute);
-    const reference=Math.exp(e.value.intercept+e.value.coef.ln_tvl*e.value.impute)*sig(e.odds.intercept+sum(F.map(k=>c[k]*o[k])));
-    const reconstructed=reference*Math.exp(valueLog+sum(contributions));
-    return {reference,valueLog,contributions,deltas,reconstructed,
-      err:Math.abs(reconstructed/r.implied_value_usd-1),logTotal:Math.log(reference)+valueLog+sum(contributions)};
-  }
-  const order=(rows,key)=>rows.slice().sort((a,b)=>b[key]-a[key]||(a.slug<b.slug?-1:1)).map(r=>r.slug);
-  const ranks=rows=>{const m=new Map();order(rows,'V').forEach((s,i)=>m.set(s,i+1));return m;};
-  function checks(d,e){
-    const all=[...d.rows,...d.recorded,...d.excluded],slugs=[...new Set(all.map(r=>r.slug))];
-    const covered=d.watchlist.filter(s=>slugs.includes(s)).length;
-    const cand=[...d.rows];
-    const mism=cand.filter(r=>{
-      const s=score(r,e);
-      return !(Math.abs(s.V/r.conditional_value_usd-1)<1e-10&&Math.abs(s.p/r.odds-1)<1e-10&&Math.abs(s.implied/r.implied_value_usd-1)<1e-10);
-    }).length;
-    const vOrder=order(cand,'conditional_value_usd').join(),pOrder=order(cand,'implied_value_usd').join();
-    const tvlOrder=order(cand,'tvl_usd').join();
-    const recordedRanked=d.recorded.filter(r=>r.rank!=null||r.rank_v!=null||r.implied_value_usd!=null).length;
-    const plans=cand.filter(r=>r.route&&r.grid_cells===9&&r.status&&plan(r,e).length===8&&!(r.verdict==='FARM'&&worksheet(r,e).net<=0)).length;
-    const routes=cand.every(r=>r.verdict!=='FARM'||r.route_documented);
-    const hits=d.audit.filter(r=>r.in_band).length;
-    return [
-      {id:'population',label:'Rows reconcile 758',number:`${d.rows.length}+${d.recorded.length}+${d.excluded.length}=${all.length}`,
-        pass:all.length===e.population.all_rows&&slugs.length===all.length&&d.rows.length===e.population.primary&&d.recorded.length===e.population.recorded&&d.excluded.length===e.population.excluded},
-      {id:'watchlist',label:'Watchlist present',number:`${covered}/${d.watchlist.length}`,pass:covered===d.watchlist.length&&covered===e.population.watchlist_found},
-      {id:'recorded',label:'Recorded not ranked',number:`${recordedRanked} ranked`,pass:recordedRanked===0},
-      {id:'ordering',label:'Dual ordering ranks',number:`V=${vOrder===tvlOrder?'TVL':'≠TVL'} · V×p ✓`,
-        pass:vOrder===cand.slice().sort((a,b)=>a.rank_v-b.rank_v).map(r=>r.slug).join()&&vOrder===tvlOrder&&pOrder===cand.slice().sort((a,b)=>a.rank_p-b.rank_p).map(r=>r.slug).join()},
-      {id:'prices',label:'Prices from coefficients',number:`${cand.length-mism}/${cand.length}`,pass:mism===0},
-      {id:'routes',label:'FARM routes documented',number:`${cand.filter(r=>r.verdict==='FARM').length} FARM · ${routes?'all':'breach'}`,pass:routes},
-      {id:'plans',label:'Farm worksheets complete',number:`${plans}/${cand.length}`,pass:plans===cand.length},
-      {id:'peers',label:'Peers disjoint',number:`${e.split.groups}g · ${e.split.overlaps.join('/')}`,pass:e.split.groups===127&&e.split.overlaps.every(n=>n===0)},
-      {id:'band',label:'Audit band hit-rate',number:`${hits}/${d.audit.length}`,pass:hits===e.audit.band_hits&&Math.abs(hits/d.audit.length-e.audit.band_rate)<1e-12}
-    ];
-  }
-  const api={sig,recorded,ageAt,inputs,score,farm,cells,worksheet,plan,decomposition,checks,order,oppOf,gasOf,tier,band,grid};
-  if(typeof module!=='undefined'&&module.exports)module.exports=api;else host.LedgerEngine=api;
-})(typeof globalThis!=='undefined'?globalThis:this);
+/* Signal Ledger's shared arithmetic. The page recomputes the board's value and farm numbers from
+the snapshot fields and the displayed peer multiple, so the code and the data can be checked against
+each other. No fetch, no clock, no randomness. */
+(function (host) {
+'use strict';
+const D = host.SIGNAL_LEDGER;
+if (!D) return;
+const A = D.assumptions;
+const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+const round = (x, p) => { const f = Math.pow(10, p || 0); return Math.round(x * f) / f; };
+const GAS = {
+Ethereum: 8, Solana: 0.02, Base: 0.2, Arbitrum: 0.3, Optimism: 0.3, Polygon: 0.1, BNB: 0.2, BSC: 0.2,
+Avalanche: 0.2, Sui: 0.02, 'Hyperliquid L1': 0.02, Monad: 0.02, Ink: 0.02, Plasma: 0.02, Flare: 0.1,
+Bitcoin: 2, Ripple: 0.05, Tron: 0.2, Stellar: 0.02, CORE: 0.05, 'Babylon Genesis': 0.2, Algorand: 0.02,
+Mezo: 0.1, Noble: 0.1, Pharos: 0.1, 'Plume Mainnet': 0.1, 'Robinhood Chain': 0.1, Arc: 0.1, Bittensor: 0.1,
+Katana: 0.03, Unichain: 0.03, Corn: 0.05, BOB: 0.05, Scroll: 0.1, Linea: 0.1, Blast: 0.05, Mantle: 0.03,
+Aptos: 0.02, Starknet: 0.05, Sei: 0.03, Celestia: 0.03, TON: 0.05, Near: 0.02, Aurora: 0.02, Moonbeam: 0.05,
+Astar: 0.05, Kava: 0.05, Canto: 0.05, Evmos: 0.05, Osmosis: 0.02, Injective: 0.05, dYdX: 0.05, Mode: 0.05,
+Manta: 0.05, Cronos: 0.05
+};
+function valueFrom(row) {
+return Math.max(1, Math.round(row.tvl_usd * row.model.peer_multiple * row.model.growth_adj * row.model.maturity_adj * row.model.category_adj));
+}
+function effortHours(row) {
+const c = String(row.category || '').toLowerCase();
+let hours = 2.5;
+if (['risk curator', 'allocator', 'rwa', 'governance', 'insurance', 'collateral'].some((x) => c.indexOf(x) >= 0)) hours += 0.5;
+if (row.chains && row.chains.length > 1) hours += 0.2;
+return round(clamp(hours, 2, 5), 1);
+}
+function farmFrom(row, mode) {
+mode = mode || 'base';
+const capital = A.deployed_capital_usd;
+const allocation = A.allocation[mode];
+const competing = A.competing_pct[mode];
+const wage = A.wage_usd_hour[mode];
+const chain = (row.chains && row.chains[0]) || 'Ethereum';
+const perTx = GAS[chain] === undefined ? 0.3 : GAS[chain];
+const weeks = A.activity_weeks || 4;
+const gasEntry = A.gas_transactions * perTx;
+const gasWeekly = A.gas_transactions * perTx;
+const gasActivity = gasWeekly * weeks;
+const gasExit = A.gas_transactions * perTx;
+const gas = gasEntry + gasActivity + gasExit;
+const bridge = chain !== 'Ethereum' ? A.bridge_usd : 0;
+const cash = gas + bridge + A.sunk_cost_usd;
+const capOpp = capital * A.opportunity_rate * A.hold_days / A.day_count_basis;
+const hours = effortHours(row);
+const share = capital / (capital + competing * row.tvl_usd);
+const gross = row.implied_value_usd * allocation * share;
+const surplus = gross - cash - capOpp;
+const net = surplus - wage * hours;
+const verdict = net > 1e-9 && (row.confidence.grade === 'A' || row.confidence.grade === 'B') ? 'FARM' : net > 1e-9 ? 'MONITOR' : 'SKIP';
+return {
+mode: mode, gross: gross, gas: gas, gas_entry: gasEntry, gas_weekly: gasWeekly, gas_activity: gasActivity,
+gas_exit: gasExit, activity_weeks: weeks, bridge: bridge, sunk: A.sunk_cost_usd, cash: cash,
+capital_opportunity: capOpp, hours: hours, surplus: surplus, net: net,
+net_per_hour: net / hours, net_per_1000: net / (capital / 1000),
+flip_threshold: surplus / hours, verdict: verdict, farmer_share: share,
+allocation: allocation, competing_pct: competing, wage_usd_hour: wage, hold_days: A.hold_days, chain: chain
+};
+}
+function checks(data) {
+const rows = data.rows;
+const all = rows.length + data.recorded.length + data.excluded.length;
+const recomputed = rows.filter((r) => Math.abs(valueFrom(r) - r.implied_value_usd) <= Math.max(1, r.implied_value_usd * 1e-9)).length;
+const ordered = rows.every((r, i) => r.rank === i + 1 && (i === 0 || rows[i - 1].implied_value_usd >= r.implied_value_usd));
+const watch = data.reconciliation.watchlist_slugs.filter((slug) => rows.some((r) => r.slug === slug)).length;
+const frontier = rows.filter((r) => farmFrom(r, 'base').verdict === 'FARM' && (r.confidence.grade === 'A' || r.confidence.grade === 'B') && farmFrom(r, 'base').net >= 250 && farmFrom(r, 'base').hours <= 3);
+return [
+{ id: 'population', label: 'Protocols reconciled', value: rows.length + '+' + data.recorded.length + '+' + data.excluded.length + '=' + all, pass: all === data.reconciliation.total },
+{ id: 'watchlist', label: 'Watchlist covered', value: watch + '/' + data.reconciliation.watchlist, pass: watch === data.reconciliation.watchlist },
+{ id: 'order', label: 'Value order and ranks', value: '1..' + rows.length, pass: ordered },
+{ id: 'formula', label: 'Rows recompute', value: recomputed + '/' + rows.length, pass: recomputed === rows.length },
+{ id: 'peers', label: 'Detail peers >= 5', value: rows.filter((r) => r.peers.length >= 5).length + '/' + rows.length, pass: rows.every((r) => r.peers.length >= 5) },
+{ id: 'frontier', label: 'Frontier has results', value: frontier.length + ' rows', pass: frontier.length > 0 }
+];
+}
+host.SignalEngine = {
+valueFrom: valueFrom,
+farmFrom: farmFrom,
+effortHours: effortHours,
+checks: checks,
+gasFor: (chain) => GAS[chain] === undefined ? 0.3 : GAS[chain]
+};
+})(window);
